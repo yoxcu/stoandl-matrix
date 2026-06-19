@@ -1,0 +1,30 @@
+# stoandl Matrix extension — per-extension config.
+# Copy this to `config` (same dir) and fill it in:  cp config.example config
+# Only `extensions.enabled = matrix` goes in the main stoandl.conf; everything else lives here.
+# Format: key = value, `#` starts a comment. Leading ~ / %h in a value expand to your home dir.
+# Secrets are best kept in separate files via the `<key>_file` form (referenced by path below).
+
+homeserver = https://matrix.example.org
+user_id    = @me:example.org
+
+# --- Auth (one of) -------------------------------------------------------------------------------
+# Recommended for E2EE: a password mints a fresh device the recovery key can self-sign + key-share.
+password_file = ~/.config/stoandl/matrix.pass
+# Or a token for a DEDICATED device that has never done E2EE (a token from an existing Element/NeoChat
+# session already has server keys and will fail crypto init); must stay stable:
+# access_token_file = ~/.config/stoandl/matrix.token
+
+# --- E2EE ----------------------------------------------------------------------------------------
+# Enable Secure Backup in NeoChat once, then point at its recovery key so this device self-signs and
+# restores message-key history:
+recovery_key_file = ~/.config/stoandl/matrix.recovery
+
+# --- Optional (defaults shown) -------------------------------------------------------------------
+# notify = pushrules                # what buzzes the watch: pushrules | mentions | all
+# canned_replies = OK,👍,On my way,Call you later,Talk later
+# device_name = stoandl (Pebble)    # how this device appears in your Matrix device list
+# allow_voice = true                # offer voice dictation (no-op until stoandl wires a transcriber)
+# restore_history = true            # restore megolm key backup so history decrypts
+# mark_read_on_dismiss = true       # dismissing on the watch sends a read receipt
+# store_path = ~/.config/stoandl/matrix-ext   # crypto store + device identity (survives reinstall)
+# log_level = info                  # debug for full mautrix/protocol trace

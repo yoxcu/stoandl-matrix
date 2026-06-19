@@ -1,0 +1,5 @@
+{
+  "name": "matrix",
+  "cmd": "./stoandl-matrix",
+  "requiresConfig": true
+}
