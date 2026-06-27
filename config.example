@@ -32,5 +32,6 @@ recovery_key_file = ~/.config/stoandl/matrix.recovery
 # image_preview_color_width = 112   # color transfer cap; larger previews render at 2x on the watch
 # image_preview_color_height = 128  # color transfer cap; larger previews render at 2x on the watch
 # image_preview_max_bytes = 4194304 # largest thumbnail/full image fetched for preview
+# image_preview_saturation = 1.7    # OKLab chroma boost for colour previews (1.0 = off; ~1.5-1.9 = vivid, hue-safe)
 # store_path = ~/.config/stoandl/matrix-ext   # crypto store + device identity (survives reinstall)
 # log_level = info                  # debug for full mautrix/protocol trace

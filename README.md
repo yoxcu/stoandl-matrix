@@ -98,6 +98,7 @@ an override if you ever need it, but the per-extension `config` file is the plac
 | `image_preview_color_width` | no | `112` | color transfer width cap; larger previews render at 2x on the watch |
 | `image_preview_color_height` | no | `128` | color transfer height cap; larger previews render at 2x on the watch |
 | `image_preview_max_bytes` | no | `4194304` | largest thumbnail/full image fetched for preview |
+| `image_preview_saturation` | no | `1.7` | OKLab chroma boost for color previews (`1.0` = off; ~1.5–1.9 vivid, hue-safe even on skin) |
 | `store_path` | no | `$XDG_CONFIG_HOME/stoandl/matrix-ext` | crypto store + device identity (survives reinstall) |
 | `log_level` | no | `info` | `debug` for full mautrix/protocol trace |
 
@@ -175,7 +176,11 @@ loaded. Doing it on demand (rather than auto-launching on arrival) means back-to
 race over the single preview app: each notification keeps its own image, and only one transfer ever runs
 at a time. The watchapp reports its screen size and whether it supports color; the extension then fetches a small Matrix
 thumbnail, decrypts encrypted thumbnail/file payloads when necessary, converts it to either Pebble
-`GColor8` pixels or a dithered 1-bit bitmap, and streams it over AppMessage. Color previews use a
+`GColor8` pixels or a 1-bit bitmap, and streams it over AppMessage. Both paths use **blue-noise
+(void-and-cluster) dithering** for clean, grid-free output, and color previews get an **OKLab chroma
+boost** (`image_preview_saturation`, default `1.7`) to counter the desaturation that quantising to the
+watch's 64 colours causes — OKLab preserves hue, so it stays natural even on skin at high boost (set it
+to `1.0` to disable). Color previews use a
 smaller transfer size because they send one byte per pixel; when the final display area is larger, the
 watchapp renders the received bitmap at 2x. Raise `image_preview_color_width` /
 `image_preview_color_height` only if you prefer detail over speed. If the thumbnail is missing, too

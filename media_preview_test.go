@@ -21,7 +21,7 @@ func TestEncodeWatchBitmapBounds(t *testing.T) {
 	if err := png.Encode(&buf, img); err != nil {
 		t.Fatal(err)
 	}
-	bmp, err := encodeWatchBitmap(buf.Bytes(), 144, 144, false)
+	bmp, err := encodeWatchBitmap(buf.Bytes(), 144, 144, false, 1.0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestEncodeWatchBitmapColor(t *testing.T) {
 	if err := png.Encode(&buf, img); err != nil {
 		t.Fatal(err)
 	}
-	bmp, err := encodeWatchBitmap(buf.Bytes(), 200, 228, true)
+	bmp, err := encodeWatchBitmap(buf.Bytes(), 200, 228, true, 1.0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestEncodeWatchBitmapColorDithersMidtones(t *testing.T) {
 	if err := png.Encode(&buf, img); err != nil {
 		t.Fatal(err)
 	}
-	bmp, err := encodeWatchBitmap(buf.Bytes(), 16, 16, true)
+	bmp, err := encodeWatchBitmap(buf.Bytes(), 16, 16, true, 1.0)
 	if err != nil {
 		t.Fatal(err)
 	}

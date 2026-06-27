@@ -55,6 +55,7 @@ type config struct {
 	imagePreviewColorWidth  int
 	imagePreviewColorHeight int
 	imagePreviewBytes       int64
+	imagePreviewSaturation  float64
 	logLevel                string
 }
 
@@ -93,6 +94,7 @@ func parseConfig(c map[string]string) (config, error) {
 		imagePreviewColorWidth:  intOr(get("image_preview_color_width"), 112, 32, 200),
 		imagePreviewColorHeight: intOr(get("image_preview_color_height"), 128, 32, 228),
 		imagePreviewBytes:       int64(intOr(get("image_preview_max_bytes"), 4*1024*1024, 256*1024, 20*1024*1024)),
+		imagePreviewSaturation:  floatOr(get("image_preview_saturation"), 1.7, 0, 3),
 		allowVoice:              boolOr(get("allow_voice"), true),
 		logLevel:                or(strings.ToLower(get("log_level")), "info"),
 	}
@@ -300,6 +302,11 @@ func (m *MatrixClient) Start() error {
 	syncer.OnEventType(event.StateRoomName, m.onRoomName)
 	syncer.OnEventType(event.AccountDataPushRules, m.onPushRulesChanged)
 	syncer.OnEventType(event.EphemeralEventReceipt, m.onReceipt)
+
+	// Build the blue-noise dither mask off the hot path so the first image preview isn't delayed.
+	if m.cfg.imagePreviews {
+		go func() { _ = blueNoiseThreshold(0, 0) }()
+	}
 
 	go m.syncForever()
 	return nil
@@ -769,6 +776,20 @@ func intOr(v string, fallback, min, max int) int {
 		return max
 	}
 	return i
+}
+
+func floatOr(v string, fallback, min, max float64) float64 {
+	f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil {
+		return fallback
+	}
+	if f < min {
+		return min
+	}
+	if f > max {
+		return max
+	}
+	return f
 }
 
 func trunc(s string, n int) string {

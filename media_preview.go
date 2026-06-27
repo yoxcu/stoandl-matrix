@@ -46,13 +46,6 @@ const (
 	previewChunkBytes   = 96
 )
 
-var bayer4 = [4][4]int{
-	{0, 8, 2, 10},
-	{12, 4, 14, 6},
-	{3, 11, 1, 9},
-	{15, 7, 13, 5},
-}
-
 type watchBitmap struct {
 	Width  int
 	Height int
@@ -110,7 +103,7 @@ func (m *MatrixClient) renderWatchBitmap(ctx context.Context, content *event.Mes
 	if err != nil {
 		return nil, err
 	}
-	bmp, err := encodeWatchBitmap(data, plan.Width, plan.Height, caps.Color)
+	bmp, err := encodeWatchBitmap(data, plan.Width, plan.Height, caps.Color, m.cfg.imagePreviewSaturation)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +202,7 @@ func (m *MatrixClient) readMediaResponse(resp *http.Response) ([]byte, error) {
 	return data, nil
 }
 
-func encodeWatchBitmap(data []byte, maxWidth, maxHeight int, color bool) (*watchBitmap, error) {
+func encodeWatchBitmap(data []byte, maxWidth, maxHeight int, color bool, saturation float64) (*watchBitmap, error) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -226,8 +219,9 @@ func encodeWatchBitmap(data []byte, maxWidth, maxHeight int, color bool) (*watch
 			for x := 0; x < w; x++ {
 				srcX := b.Min.X + (2*x+1)*b.Dx()/(2*w)
 				srcY := b.Min.Y + (2*y+1)*b.Dy()/(2*h)
-				r, g, b := pixelRGB8(img, srcX, srcY)
-				out[y*stride+x] = ditheredPebbleColor8(r, g, b, x, y)
+				pr, pg, pb := pixelRGB8(img, srcX, srcY)
+				pr, pg, pb = boostChromaOKLab(pr, pg, pb, saturation)
+				out[y*stride+x] = ditheredPebbleColor8(pr, pg, pb, blueNoiseThreshold(x, y))
 			}
 		}
 		return &watchBitmap{Width: w, Height: h, Stride: stride, Color: true, Scale: 1, Data: out}, nil
@@ -239,8 +233,7 @@ func encodeWatchBitmap(data []byte, maxWidth, maxHeight int, color bool) (*watch
 			srcX := b.Min.X + (2*x+1)*b.Dx()/(2*w)
 			srcY := b.Min.Y + (2*y+1)*b.Dy()/(2*h)
 			lum := pixelLuminance(img, srcX, srcY)
-			threshold := (bayer4[y&3][x&3]*16 + 8)
-			if lum < threshold {
+			if lum < blueNoiseThreshold(x, y) {
 				out[y*stride+x/8] |= 1 << uint(7-(x&7))
 			}
 		}
@@ -293,8 +286,7 @@ func clamp255(v uint32) uint32 {
 	return v
 }
 
-func ditheredPebbleColor8(r, g, b uint8, x, y int) byte {
-	threshold := bayer4[y&3][x&3]*16 + 8
+func ditheredPebbleColor8(r, g, b uint8, threshold int) byte {
 	return 0xc0 |
 		(ditheredPebbleChannel(r, threshold) << 4) |
 		(ditheredPebbleChannel(g, threshold) << 2) |
