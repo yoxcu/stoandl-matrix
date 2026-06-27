@@ -1,0 +1,40 @@
+{
+  "name": "matrix-preview",
+  "author": "stoandl",
+  "version": "1.0.2",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Matrix Preview",
+    "uuid": "6f1c26c5-7f04-4a45-b55a-3e7b7cfed001",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "aplite",
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "messageKeys": [
+      "type",
+      "width",
+      "height",
+      "stride",
+      "total",
+      "offset",
+      "data",
+      "color",
+      "scale"
+    ],
+    "resources": {
+      "media": []
+    }
+  }
+}

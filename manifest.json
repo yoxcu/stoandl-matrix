@@ -1,5 +1,9 @@
 {
   "name": "matrix",
   "cmd": "./stoandl-matrix",
-  "requiresConfig": true
+  "author": "stoandl",
+  "version": "1.0.0",
+  "description": "Matrix messages on your wrist — notify, canned replies, image previews (E2EE).",
+  "requiresConfig": true,
+  "watchapps": ["matrix-preview.pbw"]
 }

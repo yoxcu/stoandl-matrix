@@ -1,7 +1,8 @@
 #!/bin/sh
-# Build static, musl-clean binaries (CGO_ENABLED=0 -tags goolm — pure-Go olm + pure-Go SQLite, so the
-# binary doesn't even link libc) and bundle each with manifest.json into an installable archive:
-#   matrix-<arch>.tar.gz   (matrix/{stoandl-matrix, manifest.json})
+# Build the Matrix Preview watchapp, then static musl-clean companion binaries (CGO_ENABLED=0 -tags
+# goolm — pure-Go olm + pure-Go SQLite, so the binary doesn't even link libc) and bundle each into an
+# installable archive:
+#   matrix-<arch>.tar.gz   (matrix/{stoandl-matrix, manifest.json, config.example, matrix-preview.pbw})
 #
 # Then, on the machine running stoandl (pick the arch):
 #   stoandl ext install matrix-arm64.tar.gz   # phone (Plasma Mobile / postmarketOS)
@@ -12,6 +13,9 @@
 set -e
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$here"
+
+echo "Building Matrix Preview watchapp (needs the Pebble SDK)…"
+pebble build
 
 build() {
 	arch=$1
@@ -27,6 +31,7 @@ build() {
 		fi
 	fi
 	cp manifest.json config.example "$out/matrix/"
+	cp build/matrix.pbw "$out/matrix/matrix-preview.pbw"
 	tar czf "$here/matrix-$arch.tar.gz" -C "$out" matrix
 	rm -rf "$out"
 	echo "  → matrix-$arch.tar.gz"

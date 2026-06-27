@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,19 +37,25 @@ const (
 )
 
 type config struct {
-	homeserver        string
-	userID            id.UserID
-	accessToken       string
-	password          string
-	deviceName        string
-	recoveryKey       string
-	storePath         string
-	cannedReplies     []string
-	allowVoice        bool
-	notify            string
-	restoreHistory    bool
-	markReadOnDismiss bool
-	logLevel          string
+	homeserver              string
+	userID                  id.UserID
+	accessToken             string
+	password                string
+	deviceName              string
+	recoveryKey             string
+	storePath               string
+	cannedReplies           []string
+	allowVoice              bool
+	notify                  string
+	restoreHistory          bool
+	markReadOnDismiss       bool
+	imagePreviews           bool
+	imagePreviewWidth       int
+	imagePreviewHeight      int
+	imagePreviewColorWidth  int
+	imagePreviewColorHeight int
+	imagePreviewBytes       int64
+	logLevel                string
 }
 
 // parseConfig reads the extension.matrix.* settings injected via the initialize handshake. Secrets
@@ -70,18 +77,24 @@ func parseConfig(c map[string]string) (config, error) {
 		return ""
 	}
 	cfg := config{
-		homeserver:        get("homeserver"),
-		userID:            id.UserID(get("user_id")),
-		accessToken:       get("access_token"),
-		password:          get("password"),
-		deviceName:        or(get("device_name"), "stoandl (Pebble)"),
-		recoveryKey:       get("recovery_key"),
-		storePath:         or(expand(get("store_path")), defaultStorePath()),
-		notify:            or(strings.ToLower(get("notify")), notifyPushRules),
-		restoreHistory:    boolOr(get("restore_history"), true),
-		markReadOnDismiss: boolOr(get("mark_read_on_dismiss"), true),
-		allowVoice:        boolOr(get("allow_voice"), true),
-		logLevel:          or(strings.ToLower(get("log_level")), "info"),
+		homeserver:              get("homeserver"),
+		userID:                  id.UserID(get("user_id")),
+		accessToken:             get("access_token"),
+		password:                get("password"),
+		deviceName:              or(get("device_name"), "stoandl (Pebble)"),
+		recoveryKey:             get("recovery_key"),
+		storePath:               or(expand(get("store_path")), defaultStorePath()),
+		notify:                  or(strings.ToLower(get("notify")), notifyPushRules),
+		restoreHistory:          boolOr(get("restore_history"), true),
+		markReadOnDismiss:       boolOr(get("mark_read_on_dismiss"), true),
+		imagePreviews:           boolOr(get("image_previews"), true),
+		imagePreviewWidth:       intOr(get("image_preview_width"), 200, 32, 200),
+		imagePreviewHeight:      intOr(get("image_preview_height"), 228, 32, 228),
+		imagePreviewColorWidth:  intOr(get("image_preview_color_width"), 112, 32, 200),
+		imagePreviewColorHeight: intOr(get("image_preview_color_height"), 128, 32, 228),
+		imagePreviewBytes:       int64(intOr(get("image_preview_max_bytes"), 4*1024*1024, 256*1024, 20*1024*1024)),
+		allowVoice:              boolOr(get("allow_voice"), true),
+		logLevel:                or(strings.ToLower(get("log_level")), "info"),
 	}
 	replies := or(get("canned_replies"), "OK,👍,On my way,Call you later,Talk later")
 	for _, r := range strings.Split(replies, ",") {
@@ -105,8 +118,9 @@ func parseConfig(c map[string]string) (config, error) {
 }
 
 type target struct {
-	room  id.RoomID
-	event id.EventID
+	room    id.RoomID
+	event   id.EventID
+	preview *event.MessageEventContent // non-nil for image messages w/ previews on — loaded on the "Preview" action
 }
 
 // MatrixClient is the Matrix half of the extension: it owns the mautrix session, decrypts incoming
@@ -136,6 +150,9 @@ type MatrixClient struct {
 	items     map[string]target      // watch itemId -> message target
 	roomItems map[id.RoomID][]string // room -> active watch itemIds (to clear all on read-elsewhere)
 	roomName  map[id.RoomID]string   // room -> display name (for the notification subtitle)
+
+	previewMu    sync.Mutex
+	previewReady previewReadySignal
 }
 
 func NewMatrixClient(ctx context.Context, ext *Ext, cfg config) *MatrixClient {
@@ -403,13 +420,35 @@ func (m *MatrixClient) onMessage(ctx context.Context, evt *event.Event) {
 		subtitle = room
 	}
 	roomID, eventID := evt.RoomID, evt.ID
+	body := summarize(content)
+	// Image messages notify normally and (when previews are on) carry a "Preview" action that loads the
+	// picture into the watchapp on demand — see OnAction. Lazy, not auto-launched: back-to-back images no
+	// longer race over the single preview app, and only one transfer ever runs at a time.
+	var actions [][2]string
+	var preview *event.MessageEventContent
+	if content.MsgType == event.MsgImage && m.cfg.imagePreviews {
+		previewContent := *content
+		preview = &previewContent
+		actions = [][2]string{{"preview", "Preview"}}
+	}
+	m.sendMessageNotification(roomID, eventID, sender, subtitle, body, actions, preview)
+}
+
+func (m *MatrixClient) sendMessageNotification(
+	roomID id.RoomID,
+	eventID id.EventID,
+	sender, subtitle, body string,
+	actions [][2]string,
+	preview *event.MessageEventContent,
+) {
 	m.ext.Notify(Notification{
 		AppName:  "Matrix",
 		Title:    sender,
 		Subtitle: subtitle,
-		Body:     summarize(content),
+		Body:     body,
 		Icon:     "NotificationGeneric",
 		ExtToken: string(roomID),
+		Actions:  actions,
 		// Per-MESSAGE id (not per-room) so each message is its own notification and alerts — keying on
 		// the room collapsed every message onto one item that silently replaced the last. Stable on the
 		// event id so a re-delivered event (sync replay / late decrypt) replaces rather than duplicates.
@@ -421,7 +460,7 @@ func (m *MatrixClient) onMessage(ctx context.Context, evt *event.Event) {
 				return
 			}
 			m.mu.Lock()
-			m.items[itemID] = target{room: roomID, event: eventID}
+			m.items[itemID] = target{room: roomID, event: eventID, preview: preview}
 			m.roomItems[roomID] = append(m.roomItems[roomID], itemID)
 			m.mu.Unlock()
 		},
@@ -563,6 +602,23 @@ func (m *MatrixClient) SendReply(itemID, text string) {
 	}()
 }
 
+// OnAction handles a wrist action-menu selection. Today the only action is "preview": load the image
+// from that notification into the preview watchapp on demand. The transfer runs in the background — the
+// extension protocol dispatches callbacks on its read goroutine, so blocking here would stall the bridge.
+func (m *MatrixClient) OnAction(itemID, actionID string) {
+	if actionID != "preview" {
+		return
+	}
+	m.mu.Lock()
+	tgt, ok := m.items[itemID]
+	m.mu.Unlock()
+	if !ok || tgt.preview == nil {
+		m.log.Warn().Str("item", itemID).Msg("preview requested for unknown/expired notification")
+		return
+	}
+	go m.openImagePreview(tgt.preview)
+}
+
 // Dismiss handles a wrist dismissal: mark the message read on the account (so it clears on NeoChat too).
 func (m *MatrixClient) Dismiss(itemID string) {
 	m.mu.Lock()
@@ -699,6 +755,20 @@ func boolOr(v string, fallback bool) bool {
 	default:
 		return fallback
 	}
+}
+
+func intOr(v string, fallback, min, max int) int {
+	i, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return fallback
+	}
+	if i < min {
+		return min
+	}
+	if i > max {
+		return max
+	}
+	return i
 }
 
 func trunc(s string, n int) string {

@@ -23,7 +23,8 @@ adds the missing half: it owns its own Matrix session, so wrist replies actually
 
 ## What works / what doesn't
 
-- ✅ New messages → watch notification (sender, room, text; images/files show a `📷`/`📎` placeholder).
+- ✅ New messages → watch notification (sender, room, text; images notify with a **Preview** action
+  that loads the picture into a bundled color/mono watchapp on demand; other files show a `📎` placeholder).
 - ✅ **Canned replies** from the wrist → sent via your account, as an `m.in_reply_to` reply.
 - ✅ E2EE rooms (with the recovery-key bootstrap below) — current messages **and** history.
 - ✅ Dismiss on the watch → marks the message read (clears it on NeoChat too).
@@ -34,8 +35,8 @@ adds the missing half: it owns its own Matrix session, so wrist replies actually
 
 ## Requirements
 
-- **Go ≥ 1.25** to build (only on the machine where you run `package.sh`; the watch/daemon host just
-  runs the static binary).
+- **Go ≥ 1.25** and the **Pebble SDK** to build (only on the machine where you run `package.sh`; the
+  watch/daemon host just runs the static binary and bundled PBW).
 - A **Matrix account** and your homeserver URL.
 - For encrypted rooms: **Secure Backup** set up in another client (NeoChat) + its **recovery key**
   (see [E2EE setup](#e2ee-setup)).
@@ -43,16 +44,21 @@ adds the missing half: it owns its own Matrix session, so wrist replies actually
 ## Build & install
 
 ```sh
-./package.sh                       # builds static matrix-arm64.tar.gz + matrix-amd64.tar.gz (needs Go ≥ 1.25)
+./package.sh                       # builds Matrix Preview PBW + static arm64/amd64 archives
 # on the machine running stoandl, pick your arch:
 stoandl ext install matrix-arm64.tar.gz    # phone (Plasma Mobile / pmOS)
 # stoandl ext install matrix-amd64.tar.gz  # desktop
 ```
 
-`ext install` extracts to `~/.config/stoandl/ext/matrix/` and enables it. Because the manifest declares
-`"requiresConfig": true`, the daemon **won't start it until you configure it** — install reports
+`ext install` extracts to `~/.config/stoandl/ext/matrix/` and enables it. The manifest declares
+`"watchapps": ["matrix-preview.pbw"]`, so the daemon keeps that watchapp installed for you — it's
+(re)installed on install/enable and on every watch connect (idempotently; bump the `.pbw` version to ship
+an update), and removed on disable/uninstall. Because the manifest also declares `"requiresConfig": true`,
+the daemon **won't start it until you configure it** — install reports
 "needs configuration" (and posts a "matrix needs setup" *desktop* notification, which is bridged to your
 watch automatically) instead of fail-looping. Configure it (below), then `stoandl ext restart matrix`.
+If no watch was connected during install, sideload the PBW later with
+`stoandl apps install ~/.config/stoandl/ext/matrix/matrix-preview.pbw`.
 
 Manage it live: `stoandl ext list | disable matrix | enable matrix | restart matrix | uninstall matrix`.
 (`uninstall` asks whether to keep your `config` — default yes, so a later reinstall restores your
@@ -86,6 +92,12 @@ an override if you ever need it, but the per-extension `config` file is the plac
 | `allow_voice` | no | `true` | offer voice dictation (no-op until stoandl wires a transcriber) |
 | `restore_history` | no | `true` | on first run, restore megolm key backup so history decrypts |
 | `mark_read_on_dismiss` | no | `true` | dismissing on the watch sends a read receipt |
+| `image_previews` | no | `true` | add a **Preview** action to image notifications (tap → load the picture into the bundled watchapp) |
+| `image_preview_width` | no | `200` | preview bitmap width limit, clamped to `32..200` and the watch screen |
+| `image_preview_height` | no | `228` | preview bitmap height limit, clamped to `32..228` and the watch screen |
+| `image_preview_color_width` | no | `112` | color transfer width cap; larger previews render at 2x on the watch |
+| `image_preview_color_height` | no | `128` | color transfer height cap; larger previews render at 2x on the watch |
+| `image_preview_max_bytes` | no | `4194304` | largest thumbnail/full image fetched for preview |
 | `store_path` | no | `$XDG_CONFIG_HOME/stoandl/matrix-ext` | crypto store + device identity (survives reinstall) |
 | `log_level` | no | `info` | `debug` for full mautrix/protocol trace |
 
@@ -155,6 +167,21 @@ watch optimistically shows **"Sent"** immediately; the extension then sends it t
 the send actually fails, you get a follow-up "⚠ Reply failed" notification (the original "Sent" screen
 can't be un-said — that's a deliberate seam in the protocol).
 
+## Image previews
+
+For `m.image` messages, the extension sends a normal notification with a **Preview** action. Nothing is
+transferred until you tap it — then the bundled `Matrix Preview` watchapp is launched and that image is
+loaded. Doing it on demand (rather than auto-launching on arrival) means back-to-back images no longer
+race over the single preview app: each notification keeps its own image, and only one transfer ever runs
+at a time. The watchapp reports its screen size and whether it supports color; the extension then fetches a small Matrix
+thumbnail, decrypts encrypted thumbnail/file payloads when necessary, converts it to either Pebble
+`GColor8` pixels or a dithered 1-bit bitmap, and streams it over AppMessage. Color previews use a
+smaller transfer size because they send one byte per pixel; when the final display area is larger, the
+watchapp renders the received bitmap at 2x. Raise `image_preview_color_width` /
+`image_preview_color_height` only if you prefer detail over speed. If the thumbnail is missing, too
+large, unsupported, or slow to download, the watchapp shows a preview failure and the extension logs the
+cause.
+
 ## Transport (long-poll now, UnifiedPush later)
 
 v1 receives messages with a normal long-poll `/sync`. The client core is written behind a pluggable
@@ -168,10 +195,13 @@ daemon the battery difference is small unless the modem actually sleeps between 
 |------|------|
 | `matrix.go` | main — wires the extension protocol to the Matrix client |
 | `client.go` | the Matrix session: login, crypto store, recovery bootstrap, sync, decrypt, reply |
+| `media_preview.go` | Matrix media download/decryption, color/mono bitmap encoding, watchapp AppMessage transfer |
+| `src/c/matrix_preview.c` | bundled Pebble watchapp that reports screen capabilities and renders incoming previews |
+| `package.json` / `wscript` | Pebble SDK build metadata for `matrix-preview.pbw` |
 | `stoandl_ext.go` | the Go protocol helper (stdio JSON-RPC framing + callbacks); also kept in stoandl's `examples/extensions/` as the canonical copy |
 | `manifest.json` | `{ "name": "matrix", "cmd": "./stoandl-matrix" }` |
 | `config.example` | template for the per-extension `config` file (copy to `config` and edit) |
-| `package.sh` | cross-builds the static `matrix-<arch>.tar.gz` archives |
+| `package.sh` | builds the PBW and cross-builds the static `matrix-<arch>.tar.gz` archives |
 | `db_smoke_test.go` | checks the pure-Go SQLite driver runs mautrix's schema migrations |
 
 ## Troubleshooting

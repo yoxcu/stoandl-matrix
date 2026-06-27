@@ -23,6 +23,7 @@ func main() {
 	// stdin. Replies can't arrive before a notification (which needs a live session), so the brief
 	// window where client is nil is safe.
 	ext.OnInitialize = func() {
+		ext.RegisterApp(previewAppUUID)
 		go func() {
 			cfg, err := parseConfig(ext.Config)
 			if err != nil {
@@ -49,9 +50,22 @@ func main() {
 			c.Dismiss(itemID)
 		}
 	}
-	// Transient message notifications need no re-arming on reconnect; push rules refresh via sync.
-	ext.OnWatchConnected = func() {}
+	ext.OnAction = func(itemID, action string) {
+		if c := client.Load(); c != nil {
+			c.OnAction(itemID, action)
+		}
+	}
+	ext.OnAppMessage = func(uuid string, txn int, data map[string]any) {
+		if uuid == previewAppUUID && appMessageInt(data, previewKeyType) == previewMsgReady {
+			if c := client.Load(); c != nil {
+				c.markPreviewReady(previewCapsFromMessage(data))
+			}
+		}
+	}
+	ext.OnWatchConnected = func() {
+		ext.RegisterApp(previewAppUUID)
+	}
 
-	ext.Run("matrix", []string{"notify"}, nil, nil)
+	ext.Run("matrix", []string{"notify", "appmessage"}, nil, nil)
 	cancel()
 }
