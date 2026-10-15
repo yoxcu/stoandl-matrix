@@ -3,15 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
-	_ "image/png"
+	"image/png"
 	"io"
 	"math"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -483,4 +486,74 @@ func appMessageInt(data map[string]any, key int) int {
 	default:
 		return 0
 	}
+}
+
+// notificationImageSide is the thumbnail size asked of the server for an inline notification picture:
+// stoandl shrinks it to what the watch asks for (at most 300 px).
+const notificationImageSide = 320
+
+// notificationImage is an image message's picture as a PNG data: URI for Notify, or "" when it can't be
+// fetched or decoded in time (the notification then goes out without it). PNG because every stoandl
+// decodes it (JPEG needs the full JRE).
+func (m *MatrixClient) notificationImage(content *event.MessageEventContent) string {
+	ctx, cancel := context.WithTimeout(m.ctx, imagePreviewTimeout)
+	defer cancel()
+	data, err := m.downloadImagePreviewBytes(ctx, content, previewPlan{Width: notificationImageSide, Height: notificationImageSide, Scale: 1})
+	if err != nil {
+		m.log.Debug().Err(err).Msg("notification image unavailable")
+		return ""
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		m.log.Debug().Err(err).Msg("notification image undecodable")
+		return ""
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return ""
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// transcribeVoiceNote downloads (and decrypts) a voice note to a private temp file and has the daemon
+// transcribe it; done runs with non-empty text only. Voice off in stoandl, or any failure: nothing happens
+// (the notification keeps its "🎤 Voice message" body).
+func (m *MatrixClient) transcribeVoiceNote(content *event.MessageEventContent, done func(text string)) {
+	ctx, cancel := context.WithTimeout(m.ctx, imagePreviewTimeout)
+	defer cancel()
+	var data []byte
+	var err error
+	switch {
+	case content.File != nil && content.File.URL != "":
+		data, err = m.downloadContent(ctx, content.File.URL, content.File)
+	case content.URL != "":
+		data, err = m.downloadContent(ctx, content.URL, nil)
+	default:
+		return
+	}
+	if err != nil {
+		m.log.Debug().Err(err).Msg("voice note download failed")
+		return
+	}
+	f, err := os.CreateTemp("", "stoandl-matrix-voice-*.ogg")
+	if err != nil {
+		return
+	}
+	path := f.Name()
+	_, werr := f.Write(data)
+	_ = f.Close()
+	if werr != nil {
+		_ = os.Remove(path)
+		return
+	}
+	m.ext.Transcribe(path, "", func(text string, err error) {
+		_ = os.Remove(path)
+		if err != nil {
+			m.log.Debug().Err(err).Msg("voice note not transcribed")
+			return
+		}
+		if strings.TrimSpace(text) != "" {
+			done(strings.TrimSpace(text))
+		}
+	})
 }

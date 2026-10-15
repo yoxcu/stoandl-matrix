@@ -50,6 +50,7 @@ type config struct {
 	restoreHistory          bool
 	markReadOnDismiss       bool
 	imagePreviews           bool
+	transcribeVoice         bool
 	imagePreviewWidth       int
 	imagePreviewHeight      int
 	imagePreviewColorWidth  int
@@ -89,6 +90,7 @@ func parseConfig(c map[string]string) (config, error) {
 		restoreHistory:          boolOr(get("restore_history"), true),
 		markReadOnDismiss:       boolOr(get("mark_read_on_dismiss"), true),
 		imagePreviews:           boolOr(get("image_previews"), true),
+		transcribeVoice:         boolOr(get("transcribe_voice"), true),
 		imagePreviewWidth:       intOr(get("image_preview_width"), 200, 32, 200),
 		imagePreviewHeight:      intOr(get("image_preview_height"), 228, 32, 228),
 		imagePreviewColorWidth:  intOr(get("image_preview_color_width"), 112, 32, 200),
@@ -435,10 +437,26 @@ func (m *MatrixClient) onMessage(ctx context.Context, evt *event.Event) {
 	var preview *event.MessageEventContent
 	if content.MsgType == event.MsgImage && m.cfg.imagePreviews {
 		previewContent := *content
+		if m.ext.NotificationImages.Load() {
+			// The watch shows pictures in notifications itself (Time 2, Round 2): attach the thumbnail.
+			// Off the sync loop; the download is bounded.
+			go func() {
+				image := m.notificationImage(&previewContent)
+				m.sendMessageNotification(roomID, eventID, sender, subtitle, body, nil, nil, image)
+			}()
+			return
+		}
 		preview = &previewContent
 		actions = [][2]string{{"preview", "Preview"}}
 	}
-	m.sendMessageNotification(roomID, eventID, sender, subtitle, body, actions, preview)
+	m.sendMessageNotification(roomID, eventID, sender, subtitle, body, actions, preview, "")
+	if content.MsgType == event.MsgAudio && content.MSC3245Voice != nil && m.cfg.transcribeVoice {
+		// The voice note's text follows in the same notification once the daemon has transcribed it.
+		previewContent := *content
+		go m.transcribeVoiceNote(&previewContent, func(text string) {
+			m.sendMessageNotification(roomID, eventID, sender, subtitle, "🎤 "+text, actions, preview, "")
+		})
+	}
 }
 
 func (m *MatrixClient) sendMessageNotification(
@@ -447,8 +465,10 @@ func (m *MatrixClient) sendMessageNotification(
 	sender, subtitle, body string,
 	actions [][2]string,
 	preview *event.MessageEventContent,
+	image string,
 ) {
 	m.ext.Notify(Notification{
+		Image:    image,
 		AppName:  "Matrix",
 		Title:    sender,
 		Subtitle: subtitle,

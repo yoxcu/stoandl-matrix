@@ -23,8 +23,10 @@ adds the missing half: it owns its own Matrix session, so wrist replies actually
 
 ## What works / what doesn't
 
-- ✅ New messages → watch notification (sender, room, text; images notify with a **Preview** action
-  that loads the picture into a bundled color/mono watchapp on demand; other files show a `📎` placeholder).
+- ✅ New messages → watch notification (sender, room, text; other files show a `📎` placeholder). Images:
+  on a watch that shows pictures in notifications (Pebble Time 2 / Round 2, `notification.images` on in
+  stoandl), the thumbnail is in the notification itself (_to be tested_); otherwise the notification has a
+  **Preview** action that loads the picture into a bundled color/mono watchapp on demand.
 - ✅ **Canned replies** from the wrist → sent via your account, as an `m.in_reply_to` reply.
 - ✅ E2EE rooms (with the recovery-key bootstrap below) — current messages **and** history.
 - ✅ Dismiss on the watch → marks the message read (clears it on NeoChat too).
@@ -93,6 +95,7 @@ an override if you ever need it, but the per-extension `config` file is the plac
 | `restore_history` | no | `true` | on first run, restore megolm key backup so history decrypts |
 | `mark_read_on_dismiss` | no | `true` | dismissing on the watch sends a read receipt |
 | `image_previews` | no | `true` | add a **Preview** action to image notifications (tap → load the picture into the bundled watchapp) |
+| `transcribe_voice` | no | `true` | put the text of voice notes into their notification, through stoandl's speech-to-text (`voice.backend`; nothing happens while that is off) |
 | `image_preview_width` | no | `200` | preview bitmap width limit, clamped to `32..200` and the watch screen |
 | `image_preview_height` | no | `228` | preview bitmap height limit, clamped to `32..228` and the watch screen |
 | `image_preview_color_width` | no | `112` | color transfer width cap; larger previews render at 2x on the watch |

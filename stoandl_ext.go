@@ -17,6 +17,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Namespace for turning a human-friendly ReplaceID string into a stable UUID (so re-sends replace the
@@ -44,6 +45,10 @@ type Notification struct {
 	// ReplaceID: a stable string. Re-sending with the same ReplaceID REPLACES the same watch
 	// notification instead of piling up duplicates — use it for a per-conversation notification.
 	ReplaceID string
+
+	// Image: a picture shown in the notification on watches that can (a data: URI, a file: URI or an
+	// absolute path; PNG or JPEG). Only sent while Ext.NotificationImages is true.
+	Image string
 
 	// OnItem, if set, is called with the daemon-issued watch item id once the watch accepts the
 	// notification ("" if the app was muted or no watch is connected). Use it to correlate replies.
@@ -80,12 +85,15 @@ type Ext struct {
 	Watch  map[string]any    // {"connected": bool, ...}
 
 	// Optional handlers — assign before calling Run().
-	OnInitialize     func()
-	OnWatchConnected func()
-	OnAction         func(itemID, action string)
-	OnReply          func(itemID, text string)
-	OnDismiss        func(itemID string)
-	OnAppMessage     func(uuid string, txn int, data map[string]any)
+	OnInitialize func()
+	// NotificationImages: the connected watch shows pictures attached to a Notify (set before
+	// OnWatchConnected runs, on every connect).
+	NotificationImages atomic.Bool
+	OnWatchConnected   func()
+	OnAction           func(itemID, action string)
+	OnReply            func(itemID, text string)
+	OnDismiss          func(itemID string)
+	OnAppMessage       func(uuid string, txn int, data map[string]any)
 }
 
 func NewExt() *Ext {
@@ -153,6 +161,9 @@ func (e *Ext) Notify(n Notification) {
 	if n.Vibe != "" {
 		params["vibe"] = n.Vibe
 	}
+	if n.Image != "" {
+		params["image"] = n.Image
+	}
 	if len(n.Actions) > 0 {
 		acts := make([]map[string]any, 0, len(n.Actions))
 		for _, a := range n.Actions {
@@ -188,6 +199,25 @@ func (e *Ext) request(method string, params map[string]any, onResult func(map[st
 		e.pendMu.Unlock()
 	}
 	e.send(map[string]any{"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+}
+
+// Transcribe asks the daemon to turn the audio file at path (WAV or Ogg/Opus) into text with its own
+// speech-to-text (stoandl's voice.* settings). done gets the text, or an error ("off" when the user hasn't
+// set up voice).
+func (e *Ext) Transcribe(path, language string, done func(text string, err error)) {
+	params := map[string]any{"path": path}
+	if language != "" {
+		params["language"] = language
+	}
+	e.request("transcribe", params, func(res map[string]any) {
+		if errObj, ok := res["error"].(map[string]any); ok {
+			msg, _ := errObj["message"].(string)
+			done("", fmt.Errorf("%s", msg))
+			return
+		}
+		text, _ := res["text"].(string)
+		done(text, nil)
+	})
 }
 
 // RegisterApp arms inbound AppMessages from a watchapp UUID — they arrive via OnAppMessage.
@@ -250,6 +280,10 @@ func (e *Ext) Run(name string, capabilities, egress, cannedReplyDefaults []strin
 				e.OnInitialize()
 			}
 		case method == "onWatchConnected":
+			// Whether pictures attached to Notify show on the connected watch (it can, and the user
+			// left notification.images on).
+			images, _ := params["notificationImages"].(bool)
+			e.NotificationImages.Store(images)
 			if e.OnWatchConnected != nil {
 				e.OnWatchConnected()
 			}
@@ -306,9 +340,15 @@ func (e *Ext) Run(name string, capabilities, egress, cannedReplyDefaults []strin
 				id = int(f)
 			}
 			e.pendMu.Lock()
+			cb := e.pending[id]
 			delete(e.pending, id)
 			e.pendMu.Unlock()
-			e.Logf("request %d failed: %v", id, msg["error"])
+			if cb != nil {
+				// The callback sees {"error": {...}} instead of a result.
+				cb(map[string]any{"error": msg["error"]})
+			} else {
+				e.Logf("request %d failed: %v", id, msg["error"])
+			}
 		}
 	}
 }
