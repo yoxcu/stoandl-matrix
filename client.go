@@ -49,6 +49,7 @@ type config struct {
 	notify                  string
 	restoreHistory          bool
 	markReadOnDismiss       bool
+	markReadOnView          bool
 	imagePreviews           bool
 	transcribeVoice         bool
 	imagePreviewWidth       int
@@ -89,6 +90,7 @@ func parseConfig(c map[string]string) (config, error) {
 		notify:                  or(strings.ToLower(get("notify")), notifyPushRules),
 		restoreHistory:          boolOr(get("restore_history"), true),
 		markReadOnDismiss:       boolOr(get("mark_read_on_dismiss"), true),
+		markReadOnView:          boolOr(get("mark_read_on_view"), false),
 		imagePreviews:           boolOr(get("image_previews"), true),
 		transcribeVoice:         boolOr(get("transcribe_voice"), true),
 		imagePreviewWidth:       intOr(get("image_preview_width"), 200, 32, 200),
@@ -125,6 +127,7 @@ type target struct {
 	room    id.RoomID
 	event   id.EventID
 	preview *event.MessageEventContent // non-nil for image messages w/ previews on — loaded on the "Preview" action
+	viewed  bool                       // marked read because the watch showed it (mark_read_on_view)
 }
 
 // MatrixClient is the Matrix half of the extension: it owns the mautrix session, decrypts incoming
@@ -154,6 +157,7 @@ type MatrixClient struct {
 	items     map[string]target      // watch itemId -> message target
 	roomItems map[id.RoomID][]string // room -> active watch itemIds (to clear all on read-elsewhere)
 	roomName  map[id.RoomID]string   // room -> display name (for the notification subtitle)
+	wristRead map[id.EventID]bool    // events marked read because the watch showed them (mark_read_on_view)
 
 	previewMu    sync.Mutex
 	previewReady previewReadySignal
@@ -178,6 +182,7 @@ func NewMatrixClient(ctx context.Context, ext *Ext, cfg config) *MatrixClient {
 		items:     map[string]target{},
 		roomItems: map[id.RoomID][]string{},
 		roomName:  map[id.RoomID]string{},
+		wristRead: map[id.EventID]bool{},
 	}
 }
 
@@ -428,6 +433,7 @@ func (m *MatrixClient) onMessage(ctx context.Context, evt *event.Event) {
 	if room != "" && room != sender {
 		subtitle = room
 	}
+	group := historySender(room, m.isDM(ctx, evt.RoomID))
 	roomID, eventID := evt.RoomID, evt.ID
 	body := summarize(content)
 	// Image messages notify normally and (when previews are on) carry a "Preview" action that loads the
@@ -442,19 +448,19 @@ func (m *MatrixClient) onMessage(ctx context.Context, evt *event.Event) {
 			// Off the sync loop; the download is bounded.
 			go func() {
 				image := m.notificationImage(&previewContent)
-				m.sendMessageNotification(roomID, eventID, sender, subtitle, body, nil, nil, image)
+				m.sendMessageNotification(roomID, eventID, sender, subtitle, group, body, nil, nil, image)
 			}()
 			return
 		}
 		preview = &previewContent
 		actions = [][2]string{{"preview", "Preview"}}
 	}
-	m.sendMessageNotification(roomID, eventID, sender, subtitle, body, actions, preview, "")
+	m.sendMessageNotification(roomID, eventID, sender, subtitle, group, body, actions, preview, "")
 	if content.MsgType == event.MsgAudio && content.MSC3245Voice != nil && m.cfg.transcribeVoice {
 		// The voice note's text follows in the same notification once the daemon has transcribed it.
 		previewContent := *content
 		go m.transcribeVoiceNote(&previewContent, func(text string) {
-			m.sendMessageNotification(roomID, eventID, sender, subtitle, "🎤 "+text, actions, preview, "")
+			m.sendMessageNotification(roomID, eventID, sender, subtitle, group, "🎤 "+text, actions, preview, "")
 		})
 	}
 }
@@ -462,7 +468,7 @@ func (m *MatrixClient) onMessage(ctx context.Context, evt *event.Event) {
 func (m *MatrixClient) sendMessageNotification(
 	roomID id.RoomID,
 	eventID id.EventID,
-	sender, subtitle, body string,
+	sender, subtitle, group, body string,
 	actions [][2]string,
 	preview *event.MessageEventContent,
 	image string,
@@ -472,6 +478,7 @@ func (m *MatrixClient) sendMessageNotification(
 		AppName:  "Matrix",
 		Title:    sender,
 		Subtitle: subtitle,
+		Sender:   group,
 		Body:     body,
 		Icon:     "NotificationGeneric",
 		ExtToken: string(roomID),
@@ -492,6 +499,16 @@ func (m *MatrixClient) sendMessageNotification(
 			m.mu.Unlock()
 		},
 	})
+}
+
+// historySender is what the watch's notification history groups a message by (PebbleOS 4.39+): a group
+// room's name, so its members' messages share one group labelled with the room. A DM (or a room without
+// a name) sends none, and the history groups by the title, the person.
+func historySender(room string, dm bool) string {
+	if dm {
+		return ""
+	}
+	return room
 }
 
 func (m *MatrixClient) shouldNotify(ctx context.Context, evt *event.Event) bool {
@@ -565,15 +582,7 @@ func (m *MatrixClient) onReceipt(ctx context.Context, evt *event.Event) {
 	if rc == nil {
 		return
 	}
-	read := false
-	for _, receipts := range *rc {
-		for user := range receipts[event.ReceiptTypeRead] {
-			if user == m.cli.UserID {
-				read = true
-			}
-		}
-	}
-	if !read {
+	if !m.readElsewhere(*rc) {
 		return
 	}
 	m.mu.Lock()
@@ -586,6 +595,26 @@ func (m *MatrixClient) onReceipt(ctx context.Context, evt *event.Event) {
 	for _, iid := range itemIDs {
 		m.ext.Close(iid) // read elsewhere (e.g. NeoChat) → clear it off the wrist
 	}
+}
+
+// readElsewhere: the receipts include a read receipt of ours that another client (or this one, for a
+// reply or a dismiss) sent. One sent because the watch showed the message (mark_read_on_view) doesn't
+// count, once: clearing the room then would take the message off the screen it is being read on.
+func (m *MatrixClient) readElsewhere(rc event.ReceiptEventContent) bool {
+	read := false
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for evtID, receipts := range rc {
+		if _, ours := receipts[event.ReceiptTypeRead][m.cli.UserID]; !ours {
+			continue
+		}
+		if m.wristRead[evtID] {
+			delete(m.wristRead, evtID)
+			continue
+		}
+		read = true
+	}
+	return read
 }
 
 // ---- outgoing (wrist actions) -------------------------------------------------------------------
@@ -662,6 +691,41 @@ func (m *MatrixClient) Dismiss(itemID string) {
 			}
 		}()
 	}
+}
+
+// Viewed handles the watch showing a notification (the host's notification.window_state): with
+// mark_read_on_view on, the message is marked read on the account, once. The item stays on the watch.
+func (m *MatrixClient) Viewed(itemID string) {
+	tgt, ok := m.claimView(itemID)
+	if !ok {
+		return
+	}
+	go func() {
+		if err := m.cli.MarkRead(m.ctx, tgt.room, tgt.event); err != nil {
+			m.mu.Lock()
+			delete(m.wristRead, tgt.event)
+			m.mu.Unlock()
+			m.log.Warn().Err(err).Msg("mark read on view failed")
+		}
+	}()
+}
+
+// claimView: the message behind itemID is to be marked read now (mark_read_on_view on, a known item, not
+// marked yet); its event is recorded so the receipt's echo doesn't clear it off the watch.
+func (m *MatrixClient) claimView(itemID string) (target, bool) {
+	if !m.cfg.markReadOnView {
+		return target{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tgt, ok := m.items[itemID]
+	if !ok || tgt.viewed {
+		return target{}, false
+	}
+	tgt.viewed = true
+	m.items[itemID] = tgt
+	m.wristRead[tgt.event] = true
+	return tgt, true
 }
 
 // ---- helpers ------------------------------------------------------------------------------------

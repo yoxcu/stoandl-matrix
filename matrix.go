@@ -50,6 +50,11 @@ func main() {
 			c.Dismiss(itemID)
 		}
 	}
+	ext.OnDisplayed = func(itemID string) {
+		if c := client.Load(); c != nil {
+			c.Viewed(itemID)
+		}
+	}
 	ext.OnAction = func(itemID, action string) {
 		if c := client.Load(); c != nil {
 			c.OnAction(itemID, action)

@@ -30,6 +30,9 @@ type Notification struct {
 	Body     string
 	AppName  string // THE policy key (per-app mute/style). Default = the extension name.
 	Subtitle string
+	// Sender is what the watch's notification history groups by (PebbleOS 4.39+), typically the
+	// conversation (a group chat's name); empty groups by Title.
+	Sender string
 
 	// Actions become menu items; the chosen one comes back via OnAction(itemID, actionID).
 	Actions [][2]string // each entry is {id, label}
@@ -93,7 +96,10 @@ type Ext struct {
 	OnAction           func(itemID, action string)
 	OnReply            func(itemID, text string)
 	OnDismiss          func(itemID string)
-	OnAppMessage       func(uuid string, txn int, data map[string]any)
+	// OnDisplayed: the watch opened this notification in its window (the host's
+	// notification.window_state, PebbleOS 4.40+), so the user is reading it.
+	OnDisplayed  func(itemID string)
+	OnAppMessage func(uuid string, txn int, data map[string]any)
 }
 
 func NewExt() *Ext {
@@ -148,6 +154,9 @@ func (e *Ext) Notify(n Notification) {
 	}
 	if n.Subtitle != "" {
 		params["subtitle"] = n.Subtitle
+	}
+	if n.Sender != "" {
+		params["sender"] = n.Sender
 	}
 	if n.ExtToken != "" {
 		params["extToken"] = n.ExtToken
@@ -298,6 +307,10 @@ func (e *Ext) Run(name string, capabilities, egress, cannedReplyDefaults []strin
 		case method == "onDismiss":
 			if e.OnDismiss != nil {
 				e.OnDismiss(str(params, "itemId"))
+			}
+		case method == "onDisplayed":
+			if e.OnDisplayed != nil {
+				e.OnDisplayed(str(params, "itemId"))
 			}
 		case method == "onAppMessage":
 			if e.OnAppMessage != nil {

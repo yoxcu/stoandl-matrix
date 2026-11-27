@@ -26,7 +26,10 @@ recovery_key_file = ~/.config/stoandl/matrix.recovery
 # allow_voice = true                # offer voice dictation (no-op until stoandl wires a transcriber)
 # restore_history = true            # restore megolm key backup so history decrypts
 # mark_read_on_dismiss = true       # dismissing on the watch sends a read receipt
+# mark_read_on_view = false         # opening a message on the watch sends a read receipt (PebbleOS 4.40 +
+#                                   #   stoandl's notification.window_state)
 # image_previews = true             # add a "Preview" action to image notifications (tap → load into the watchapp)
+# transcribe_voice = true           # voice notes as text, through stoandl's speech to text (voice.backend)
 # image_preview_width = 200         # bitmap width limit, clamped to 32..200 and the watch screen
 # image_preview_height = 228        # bitmap height limit, clamped to 32..228 and the watch screen
 # image_preview_color_width = 112   # color transfer cap; larger previews render at 2x on the watch
