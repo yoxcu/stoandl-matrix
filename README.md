@@ -30,10 +30,12 @@ adds the missing half: it owns its own Matrix session, so wrist replies actually
 - ✅ **Canned replies** from the wrist → sent via your account, as an `m.in_reply_to` reply.
 - ✅ E2EE rooms (with the recovery-key bootstrap below) — current messages **and** history.
 - ✅ Dismiss on the watch → marks the message read (clears it on NeoChat too).
-- ✅ Opening a message on the watch → marks it read, with `mark_read_on_view` (off by default; PebbleOS
-  4.40+ and stoandl's `notification.window_state`) (_to be tested_).
+- ✅ A message shown on the watch (its popup, or opened from the history) → marks it read, with
+  `mark_read_on_view` (off by default; PebbleOS 4.40+ and stoandl's `notification.window_state`). A popup
+  counts as soon as it appears: the watch can't tell whether anyone looks at it (_to be tested_).
 - ✅ The watch's notification history (PebbleOS 4.39+) groups a group room's messages under the room's
-  name, whoever sent them; a direct chat groups under the person (_to be tested_).
+  name, whoever sent them; a direct chat groups under the person, once the watch's Group by Sender
+  (Settings → Notifications) is set to a range instead of its default Never (_to be tested_).
 - ✅ Read it in NeoChat → it clears off the wrist.
 - ⚠️ **No free-text replies** — the watch has no keyboard. You pick from a canned list. Voice dictation
   is offered (`allow_voice`) but only works once stoandl gains a real `TranscriptionProvider` (today a
@@ -102,7 +104,7 @@ an override if you ever need it, but the per-extension `config` file is the plac
 | `allow_voice` | no | `true` | offer voice dictation (no-op until stoandl wires a transcriber) |
 | `restore_history` | no | `true` | on first run, restore megolm key backup so history decrypts |
 | `mark_read_on_dismiss` | no | `true` | dismissing on the watch sends a read receipt |
-| `mark_read_on_view` | no | `false` | opening the message on the watch sends a read receipt; the message stays on the watch. Needs PebbleOS 4.40+ and stoandl's `notification.window_state` (*Tell stoandl what's on screen*), applied from the watch's next connection |
+| `mark_read_on_view` | no | `false` | the message showing on the watch sends a read receipt, its popup as soon as it appears (the watch can't tell whether anyone looks); the message stays on the watch. Needs PebbleOS 4.40+ and stoandl's `notification.window_state` (*Tell stoandl what's on screen*), applied from the watch's next connection |
 | `image_previews` | no | `true` | add a **Preview** action to image notifications (tap → load the picture into the bundled watchapp) |
 | `transcribe_voice` | no | `true` | put the text of voice notes into their notification, through stoandl's speech-to-text (`voice.backend`; nothing happens while that is off) |
 | `image_preview_width` | no | `200` | preview bitmap width limit, clamped to `32..200` and the watch screen |

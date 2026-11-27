@@ -695,6 +695,9 @@ func (m *MatrixClient) Dismiss(itemID string) {
 
 // Viewed handles the watch showing a notification (the host's notification.window_state): with
 // mark_read_on_view on, the message is marked read on the account, once. The item stays on the watch.
+// A popup is reported as soon as it appears on arrival and the watch reports no button press, so
+// "shown" is all anyone can know here: no dwell time would tell a glance from a watch lying on a desk,
+// whose popup stays up until its timeout.
 func (m *MatrixClient) Viewed(itemID string) {
 	tgt, ok := m.claimView(itemID)
 	if !ok {
