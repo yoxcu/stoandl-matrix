@@ -36,6 +36,9 @@ adds the missing half: it owns its own Matrix session, so wrist replies actually
 - ✅ The watch's notification history (PebbleOS 4.39+) groups a group room's messages under the room's
   name, whoever sent them; a direct chat groups under the person, once the watch's Group by Sender
   (Settings → Notifications) is set to a range instead of its default Never (_to be tested_).
+- ✅ Notifications carry the Element icon, a messaging one, so a Pebble Time 2 on PebbleOS 4.48+ lays them out
+  as messages: a group room's name or a DM's person in the banner, the app name never the card's title
+  (_to be tested_).
 - ✅ Read it in NeoChat → it clears off the wrist.
 - ⚠️ **No free-text replies** — the watch has no keyboard. You pick from a canned list. Voice dictation
   is offered (`allow_voice`) but only works once stoandl gains a real `TranscriptionProvider` (today a

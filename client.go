@@ -480,7 +480,10 @@ func (m *MatrixClient) sendMessageNotification(
 		Subtitle: subtitle,
 		Sender:   group,
 		Body:     body,
-		Icon:     "NotificationGeneric",
+		// A messaging icon, so a watch that lays a message out as one (a Pebble Time 2 from PebbleOS 4.48:
+		// the person in the banner, the app name never the card's title) does so for a DM, which names no
+		// Sender, too.
+		Icon:     "NotificationElement",
 		ExtToken: string(roomID),
 		Actions:  actions,
 		// Per-MESSAGE id (not per-room) so each message is its own notification and alerts — keying on
