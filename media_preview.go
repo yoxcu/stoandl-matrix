@@ -516,11 +516,30 @@ func (m *MatrixClient) notificationImage(ctx context.Context, content *event.Mes
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
+// canTranscribe asks the daemon, before a note is downloaded, whether it would transcribe one now: `off` and
+// `unavailable: …` come before it looks at the file, and the empty path is an `error: …` otherwise. Asked each
+// time, as the user can switch voice on or off meanwhile.
+func (m *MatrixClient) canTranscribe(ctx context.Context) bool {
+	answer := make(chan bool, 1)
+	m.ext.Transcribe("", "", func(_ string, err error) {
+		answer <- err == nil || strings.HasPrefix(err.Error(), "error:")
+	})
+	select {
+	case can := <-answer:
+		return can
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // voiceNoteText downloads (and decrypts) a voice note to a private temp file and has the daemon transcribe it.
 // "" when there is no text within timeout: voice is off in stoandl, nothing was said, something failed, or ctx ended.
 func (m *MatrixClient) voiceNoteText(ctx context.Context, content *event.MessageEventContent, timeout time.Duration) string {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if !m.canTranscribe(ctx) {
+		return ""
+	}
 	var data []byte
 	var err error
 	switch {

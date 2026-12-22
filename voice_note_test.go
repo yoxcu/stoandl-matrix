@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,6 +118,9 @@ func TestVoiceNoteGoesOutOnceWithItsText(t *testing.T) {
 		case "keepAwake":
 			return map[string]any{"token": "hold"}
 		case "transcribe":
+			if params["path"] == "" {
+				return map[string]any{"error": map[string]any{"message": "error: no such file "}}
+			}
 			data, _ := os.ReadFile(params["path"].(string))
 			heard = string(data)
 			time.Sleep(50 * time.Millisecond)
@@ -132,7 +136,7 @@ func TestVoiceNoteGoesOutOnceWithItsText(t *testing.T) {
 	if heard != "OggS note" {
 		t.Fatalf("the daemon reads the note, got %q", heard)
 	}
-	if got := strings.Join(h.order(), " "); got != "keepAwake transcribe notify release" {
+	if got := strings.Join(h.order(), " "); got != "keepAwake transcribe transcribe notify release" {
 		t.Fatalf("awake until it is sent, got %s", got)
 	}
 	if left, _ := os.ReadDir(os.TempDir()); len(left) != 0 {
@@ -156,6 +160,31 @@ func TestVoiceNoteWithoutTextGoesOutAsItIs(t *testing.T) {
 		}
 	}
 }
+
+func TestVoiceNoteIsNotDownloadedWithVoiceOff(t *testing.T) {
+	for _, why := range []string{"off", "unavailable: voice.command is empty", "error: no such file "} {
+		m, h := voiceClient(t, func(method string, _ map[string]any) map[string]any {
+			if method == "transcribe" {
+				return map[string]any{"error": map[string]any{"message": why}}
+			}
+			return nil
+		})
+		var downloads atomic.Int32
+		m.cli.Client = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+			downloads.Add(1)
+			return http.DefaultTransport.RoundTrip(r)
+		})}
+		m.onMessage(voiceEvent("mxc://example.org/note"))
+		waitForCall(t, h, "notify")
+		if on := strings.HasPrefix(why, "error:"); (downloads.Load() > 0) != on {
+			t.Fatalf("%q: %d downloads", why, downloads.Load())
+		}
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestVoiceNoteDoesNotWaitForever(t *testing.T) {
 	m, h := voiceClient(t, func(string, map[string]any) map[string]any { return nil })
