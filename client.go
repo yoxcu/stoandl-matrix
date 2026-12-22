@@ -455,14 +455,20 @@ func (m *MatrixClient) onMessage(ctx context.Context, evt *event.Event) {
 		preview = &previewContent
 		actions = [][2]string{{"preview", "Preview"}}
 	}
-	m.sendMessageNotification(roomID, eventID, sender, subtitle, group, body, actions, preview, "")
 	if content.MsgType == event.MsgAudio && content.MSC3245Voice != nil && m.cfg.transcribeVoice {
-		// The voice note's text follows in the same notification once the daemon has transcribed it.
-		previewContent := *content
-		go m.transcribeVoiceNote(&previewContent, func(text string) {
-			m.sendMessageNotification(roomID, eventID, sender, subtitle, group, "🎤 "+text, actions, preview, "")
-		})
+		// Held for its text and sent once: the watch keeps the first text of a notification it has, and a
+		// second one under the same id only closes the popup. Off the sync loop, and awake meanwhile.
+		voice := *content
+		go func() {
+			defer m.ext.KeepAwake("voice note to text", voiceNoteTimeout)()
+			if text := m.voiceNoteText(&voice, voiceNoteTimeout); text != "" {
+				body = "🎤 " + text
+			}
+			m.sendMessageNotification(roomID, eventID, sender, subtitle, group, body, nil, nil, "")
+		}()
+		return
 	}
+	m.sendMessageNotification(roomID, eventID, sender, subtitle, group, body, actions, preview, "")
 }
 
 func (m *MatrixClient) sendMessageNotification(

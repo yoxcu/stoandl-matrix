@@ -18,9 +18,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
-// Namespace for turning a human-friendly ReplaceID string into a stable UUID (so re-sends replace the
+// Namespace for turning a human-friendly ReplaceID string into a stable UUID (so a re-send is the
 // same watch notification across daemon restarts). Arbitrary but fixed.
 var replaceIDNamespace = [16]byte{0x9e, 0x4f, 0x21, 0xb7, 0x1c, 0x3a, 0x4d, 0x8e, 0xa6, 0x10, 0x77, 0x2b, 0xc3, 0x55, 0xd9, 0x01}
 
@@ -45,8 +46,8 @@ type Notification struct {
 	Color    string // optional
 	Vibe     string // optional
 
-	// ReplaceID: a stable string. Re-sending with the same ReplaceID REPLACES the same watch
-	// notification instead of piling up duplicates — use it for a per-conversation notification.
+	// ReplaceID: a stable string that makes a re-send the same watch notification instead of a duplicate.
+	// It can't change one: the watch keeps the text it has and only closes its popup. Send it once, complete.
 	ReplaceID string
 
 	// Image: a picture shown in the notification on watches that can (a data: URI, a file: URI or an
@@ -227,6 +228,28 @@ func (e *Ext) Transcribe(path, language string, done func(text string, err error
 		text, _ := res["text"].(string)
 		done(text, nil)
 	})
+}
+
+// KeepAwake asks the host to keep the machine out of suspend while this extension works, for total (at most a
+// minute) or until the returned release is called. A host that refuses or doesn't know it changes nothing.
+func (e *Ext) KeepAwake(why string, total time.Duration) (release func()) {
+	var mu sync.Mutex
+	token, released := "", false
+	drop := func(t string) { e.request("release", map[string]any{"token": t}, nil) }
+	e.request("keepAwake", map[string]any{"why": why, "maxMs": total.Milliseconds()}, func(res map[string]any) {
+		mu.Lock()
+		defer mu.Unlock()
+		if token, _ = res["token"].(string); token != "" && released {
+			drop(token) // done before the host answered
+		}
+	})
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if released = true; token != "" {
+			drop(token)
+		}
+	}
 }
 
 // RegisterApp arms inbound AppMessages from a watchapp UUID — they arrive via OnAppMessage.

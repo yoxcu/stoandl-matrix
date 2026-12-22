@@ -44,6 +44,7 @@ const (
 	previewMsgQuery = 6
 
 	imagePreviewTimeout = 30 * time.Second
+	voiceNoteTimeout    = 25 * time.Second // how long a voice note's notification waits for its text
 	previewReadyTimeout = 2500 * time.Millisecond
 	previewQueryTimeout = 750 * time.Millisecond
 	previewChunkBytes   = 96
@@ -515,11 +516,10 @@ func (m *MatrixClient) notificationImage(content *event.MessageEventContent) str
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
-// transcribeVoiceNote downloads (and decrypts) a voice note to a private temp file and has the daemon
-// transcribe it; done runs with non-empty text only. Voice off in stoandl, or any failure: nothing happens
-// (the notification keeps its "🎤 Voice message" body).
-func (m *MatrixClient) transcribeVoiceNote(content *event.MessageEventContent, done func(text string)) {
-	ctx, cancel := context.WithTimeout(m.ctx, imagePreviewTimeout)
+// voiceNoteText downloads (and decrypts) a voice note to a private temp file and has the daemon transcribe it.
+// "" when there is no text within timeout: voice is off in stoandl, nothing was said, or something failed.
+func (m *MatrixClient) voiceNoteText(content *event.MessageEventContent, timeout time.Duration) string {
+	ctx, cancel := context.WithTimeout(m.ctx, timeout)
 	defer cancel()
 	var data []byte
 	var err error
@@ -529,31 +529,33 @@ func (m *MatrixClient) transcribeVoiceNote(content *event.MessageEventContent, d
 	case content.URL != "":
 		data, err = m.downloadContent(ctx, content.URL, nil)
 	default:
-		return
+		return ""
 	}
 	if err != nil {
 		m.log.Debug().Err(err).Msg("voice note download failed")
-		return
+		return ""
 	}
 	f, err := os.CreateTemp("", "stoandl-matrix-voice-*.ogg")
 	if err != nil {
-		return
+		return ""
 	}
-	path := f.Name()
+	defer os.Remove(f.Name())
 	_, werr := f.Write(data)
-	_ = f.Close()
-	if werr != nil {
-		_ = os.Remove(path)
-		return
+	if cerr := f.Close(); werr != nil || cerr != nil {
+		return ""
 	}
-	m.ext.Transcribe(path, "", func(text string, err error) {
-		_ = os.Remove(path)
+	answer := make(chan string, 1)
+	m.ext.Transcribe(f.Name(), "", func(text string, err error) {
 		if err != nil {
 			m.log.Debug().Err(err).Msg("voice note not transcribed")
-			return
 		}
-		if strings.TrimSpace(text) != "" {
-			done(strings.TrimSpace(text))
-		}
+		answer <- strings.TrimSpace(text)
 	})
+	select {
+	case text := <-answer:
+		return text
+	case <-ctx.Done():
+		m.log.Debug().Msg("voice note not transcribed in time")
+		return ""
+	}
 }

@@ -109,7 +109,7 @@ an override if you ever need it, but the per-extension `config` file is the plac
 | `mark_read_on_dismiss` | no | `true` | dismissing on the watch sends a read receipt |
 | `mark_read_on_view` | no | `false` | the message showing on the watch sends a read receipt, its popup as soon as it appears (the watch can't tell whether anyone looks); the message stays on the watch. Needs PebbleOS 4.40+ and stoandl's `notification.window_state` (*Tell stoandl what's on screen*), applied from the watch's next connection |
 | `image_previews` | no | `true` | add a **Preview** action to image notifications (tap → load the picture into the bundled watchapp) |
-| `transcribe_voice` | no | `true` | put the text of voice notes into their notification, through stoandl's speech-to-text (`voice.backend`; nothing happens while that is off) |
+| `transcribe_voice` | no | `true` | put the text of voice notes into their notification, through stoandl's speech-to-text (`voice.backend`; nothing changes while that is off). The notification waits for the text, 25 s at most, and is sent once |
 | `image_preview_width` | no | `200` | preview bitmap width limit, clamped to `32..200` and the watch screen |
 | `image_preview_height` | no | `228` | preview bitmap height limit, clamped to `32..228` and the watch screen |
 | `image_preview_color_width` | no | `112` | color transfer width cap; larger previews render at 2x on the watch |
