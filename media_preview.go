@@ -496,8 +496,8 @@ const notificationImageSide = 320
 // notificationImage is an image message's picture as a PNG data: URI for Notify, or "" when it can't be
 // fetched or decoded in time (the notification then goes out without it). PNG because every stoandl
 // decodes it (JPEG needs the full JRE).
-func (m *MatrixClient) notificationImage(content *event.MessageEventContent) string {
-	ctx, cancel := context.WithTimeout(m.ctx, imagePreviewTimeout)
+func (m *MatrixClient) notificationImage(ctx context.Context, content *event.MessageEventContent) string {
+	ctx, cancel := context.WithTimeout(ctx, imagePreviewTimeout)
 	defer cancel()
 	data, err := m.downloadImagePreviewBytes(ctx, content, previewPlan{Width: notificationImageSide, Height: notificationImageSide, Scale: 1})
 	if err != nil {
@@ -517,9 +517,9 @@ func (m *MatrixClient) notificationImage(content *event.MessageEventContent) str
 }
 
 // voiceNoteText downloads (and decrypts) a voice note to a private temp file and has the daemon transcribe it.
-// "" when there is no text within timeout: voice is off in stoandl, nothing was said, or something failed.
-func (m *MatrixClient) voiceNoteText(content *event.MessageEventContent, timeout time.Duration) string {
-	ctx, cancel := context.WithTimeout(m.ctx, timeout)
+// "" when there is no text within timeout: voice is off in stoandl, nothing was said, something failed, or ctx ended.
+func (m *MatrixClient) voiceNoteText(ctx context.Context, content *event.MessageEventContent, timeout time.Duration) string {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var data []byte
 	var err error

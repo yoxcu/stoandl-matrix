@@ -161,7 +161,7 @@ func TestVoiceNoteDoesNotWaitForever(t *testing.T) {
 	m, h := voiceClient(t, func(string, map[string]any) map[string]any { return nil })
 	_, evt := voiceEvent("mxc://example.org/note")
 	start := time.Now()
-	if text := m.voiceNoteText(evt.Content.AsMessage(), 300*time.Millisecond); text != "" {
+	if text := m.voiceNoteText(context.Background(), evt.Content.AsMessage(), 300*time.Millisecond); text != "" {
 		t.Fatalf("got %q", text)
 	}
 	if took := time.Since(start); took > 3*time.Second {
@@ -169,5 +169,41 @@ func TestVoiceNoteDoesNotWaitForever(t *testing.T) {
 	}
 	if len(h.named("transcribe")) != 1 {
 		t.Fatal("asked once")
+	}
+}
+
+// A receipt of ours clears the room off the watch; a message of it still held then must not arrive afterwards.
+func TestVoiceNoteReadElsewhereWhileHeldIsNotSent(t *testing.T) {
+	answer := make(chan struct{})
+	m, h := voiceClient(t, func(method string, _ map[string]any) map[string]any {
+		switch method {
+		case "keepAwake":
+			return map[string]any{"token": "hold"}
+		case "transcribe":
+			<-answer
+			return map[string]any{"text": "bin gleich da"}
+		}
+		return nil
+	})
+	read := func(room id.RoomID) {
+		m.onReceipt(context.Background(), &event.Event{RoomID: room, Type: event.EphemeralEventReceipt,
+			Content: event.Content{Parsed: &event.ReceiptEventContent{"$voice": {event.ReceiptTypeRead: {"@me:example.org": {}}}}}})
+	}
+	m.onMessage(voiceEvent("mxc://example.org/note"))
+	waitForCall(t, h, "transcribe")
+	read("!other:example.org")
+	read("!room:example.org")
+	waitForCall(t, h, "release") // at once, not when the text is there
+	close(answer)
+	if n := h.named("notify"); len(n) != 0 {
+		t.Fatalf("read already, got %v", n)
+	}
+	// The next one goes out, and nothing stays registered.
+	m.onMessage(voiceEvent("mxc://example.org/note"))
+	waitForCall(t, h, "notify")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.held) != 0 {
+		t.Fatalf("still held: %v", m.held)
 	}
 }

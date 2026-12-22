@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -154,10 +155,11 @@ type MatrixClient struct {
 	mentionRe *regexp.Regexp // word-boundary match of our localpart (mention fallback)
 
 	mu        sync.Mutex
-	items     map[string]target      // watch itemId -> message target
-	roomItems map[id.RoomID][]string // room -> active watch itemIds (to clear all on read-elsewhere)
-	roomName  map[id.RoomID]string   // room -> display name (for the notification subtitle)
-	wristRead map[id.EventID]bool    // events marked read because the watch showed them (mark_read_on_view)
+	items     map[string]target            // watch itemId -> message target
+	roomItems map[id.RoomID][]string       // room -> active watch itemIds (to clear all on read-elsewhere)
+	roomName  map[id.RoomID]string         // room -> display name (for the notification subtitle)
+	held      map[id.RoomID][]*heldMessage // room -> messages whose notification waits for a text or picture
+	wristRead map[id.EventID]bool          // events marked read because the watch showed them (mark_read_on_view)
 
 	previewMu    sync.Mutex
 	previewReady previewReadySignal
@@ -182,6 +184,7 @@ func NewMatrixClient(ctx context.Context, ext *Ext, cfg config) *MatrixClient {
 		items:     map[string]target{},
 		roomItems: map[id.RoomID][]string{},
 		roomName:  map[id.RoomID]string{},
+		held:      map[id.RoomID][]*heldMessage{},
 		wristRead: map[id.EventID]bool{},
 	}
 }
@@ -446,8 +449,12 @@ func (m *MatrixClient) onMessage(ctx context.Context, evt *event.Event) {
 		if m.ext.NotificationImages.Load() {
 			// The watch shows pictures in notifications itself (Time 2, Round 2): attach the thumbnail.
 			// Off the sync loop; the download is bounded.
+			ctx, stillWanted := m.hold(roomID)
 			go func() {
-				image := m.notificationImage(&previewContent)
+				image := m.notificationImage(ctx, &previewContent)
+				if !stillWanted() {
+					return
+				}
 				m.sendMessageNotification(roomID, eventID, sender, subtitle, group, body, nil, nil, image)
 			}()
 			return
@@ -459,16 +466,50 @@ func (m *MatrixClient) onMessage(ctx context.Context, evt *event.Event) {
 		// Held for its text and sent once: the watch keeps the first text of a notification it has, and a
 		// second one under the same id only closes the popup. Off the sync loop, and awake meanwhile.
 		voice := *content
+		ctx, stillWanted := m.hold(roomID)
 		go func() {
 			defer m.ext.KeepAwake("voice note to text", voiceNoteTimeout)()
-			if text := m.voiceNoteText(&voice, voiceNoteTimeout); text != "" {
+			if text := m.voiceNoteText(ctx, &voice, voiceNoteTimeout); text != "" {
 				body = "🎤 " + text
+			}
+			if !stillWanted() {
+				return
 			}
 			m.sendMessageNotification(roomID, eventID, sender, subtitle, group, body, nil, nil, "")
 		}()
 		return
 	}
 	m.sendMessageNotification(roomID, eventID, sender, subtitle, group, body, actions, preview, "")
+}
+
+// heldMessage is a message whose notification isn't sent yet. Guarded by MatrixClient.mu.
+type heldMessage struct {
+	cancel context.CancelFunc
+	read   bool // the room was read on another client meanwhile
+}
+
+// hold registers a message of room whose notification waits for something. The context ends when the room is
+// read elsewhere, which would have cleared the notification off the watch; stillWanted, called once right
+// before sending, says whether to send it.
+func (m *MatrixClient) hold(room id.RoomID) (ctx context.Context, stillWanted func() bool) {
+	ctx, cancel := context.WithCancel(m.ctx)
+	h := &heldMessage{cancel: cancel}
+	m.mu.Lock()
+	m.held[room] = append(m.held[room], h)
+	m.mu.Unlock()
+	return ctx, func() bool {
+		cancel()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if h.read {
+			return false
+		}
+		m.held[room] = slices.DeleteFunc(m.held[room], func(o *heldMessage) bool { return o == h })
+		if len(m.held[room]) == 0 {
+			delete(m.held, room)
+		}
+		return true
+	}
 }
 
 func (m *MatrixClient) sendMessageNotification(
@@ -600,6 +641,11 @@ func (m *MatrixClient) onReceipt(ctx context.Context, evt *event.Event) {
 	for _, iid := range itemIDs {
 		delete(m.items, iid)
 	}
+	for _, h := range m.held[evt.RoomID] {
+		h.read = true
+		h.cancel()
+	}
+	delete(m.held, evt.RoomID)
 	m.mu.Unlock()
 	for _, iid := range itemIDs {
 		m.ext.Close(iid) // read elsewhere (e.g. NeoChat) → clear it off the wrist
